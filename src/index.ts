@@ -109,6 +109,7 @@ export default {
 
         const foreignKeys = await client.query(`
           SELECT
+            tc.table_schema,
             tc.table_name,
             kcu.column_name,
             ccu.table_name AS referenced_table,
