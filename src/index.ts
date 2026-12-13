@@ -66,8 +66,17 @@ export default {
 
       // Read metadata only. No application rows or user data are selected.
       const schema = await withDatabase(async (client) => {
+        const schemas = await client.query(`
+          SELECT schema_name
+          FROM information_schema.schemata
+          WHERE schema_name NOT IN ('information_schema', 'pg_catalog')
+            AND schema_name NOT LIKE 'pg_toast%'
+          ORDER BY schema_name
+        `);
+
         const tables = await client.query(`
           SELECT
+            c.table_schema,
             c.table_name,
             c.column_name,
             c.ordinal_position,
@@ -92,9 +101,10 @@ export default {
           JOIN information_schema.tables t
             ON t.table_schema = c.table_schema
            AND t.table_name = c.table_name
-          WHERE c.table_schema = 'public'
+          WHERE c.table_schema NOT IN ('information_schema', 'pg_catalog')
+            AND c.table_schema NOT LIKE 'pg_toast%'
             AND t.table_type = 'BASE TABLE'
-          ORDER BY c.table_name, c.ordinal_position
+          ORDER BY c.table_schema, c.table_name, c.ordinal_position
         `);
 
         const foreignKeys = await client.query(`
@@ -116,14 +126,17 @@ export default {
            AND ccu.constraint_schema = tc.constraint_schema
            AND ccu.constraint_name = tc.constraint_name
           WHERE tc.constraint_type = 'FOREIGN KEY'
-            AND tc.table_schema = 'public'
-          ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+            AND tc.table_schema NOT IN ('information_schema', 'pg_catalog')
+            AND tc.table_schema NOT LIKE 'pg_toast%'
+          ORDER BY tc.table_schema, tc.table_name, tc.constraint_name, kcu.ordinal_position
         `);
 
-        const grouped = new Map<string, Array<Record<string, unknown>>>();
+        const grouped = new Map<string, Map<string, Array<Record<string, unknown>>>>();
         for (const row of tables.rows) {
-          const name = String(row.table_name);
-          const columns = grouped.get(name) ?? [];
+          const schemaName = String(row.table_schema);
+          const tableName = String(row.table_name);
+          const schemaTables = grouped.get(schemaName) ?? new Map<string, Array<Record<string, unknown>>>();
+          const columns = schemaTables.get(tableName) ?? [];
           columns.push({
             name: row.column_name,
             position: row.ordinal_position,
@@ -132,13 +145,24 @@ export default {
             nullable: row.is_nullable === "YES",
             primaryKey: row.is_primary_key,
           });
-          grouped.set(name, columns);
+          schemaTables.set(tableName, columns);
+          grouped.set(schemaName, schemaTables);
         }
 
+        const tableList = Array.from(grouped, ([schemaName, schemaTables]) => ({
+          schema: schemaName,
+          tables: Array.from(schemaTables, ([name, columns]) => ({ name, columns })),
+        }));
+
         return {
-          tableCount: grouped.size,
-          tables: Array.from(grouped, ([name, columns]) => ({ name, columns })),
+          schemas: schemas.rows.map((row) => row.schema_name),
+          schemaCount: schemas.rowCount,
+          tableCount: tables.rows.reduce((count, row, index, all) =>
+            index === 0 || row.table_schema !== all[index - 1]?.table_schema ||
+            row.table_name !== all[index - 1]?.table_name ? count + 1 : count, 0),
+          tables: tableList,
           foreignKeys: foreignKeys.rows.map((row) => ({
+            schema: row.table_schema,
             table: row.table_name,
             column: row.column_name,
             referencesTable: row.referenced_table,
