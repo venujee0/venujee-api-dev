@@ -1,3 +1,4 @@
+import { handleApiRequest } from "./api.ts";
 import initialSchemaSql from "./migrations/0001_initial.sql?raw";
 import { Client } from "pg";
 import { env } from "cloudflare:workers";
@@ -41,6 +42,21 @@ function authorizeDatabaseInspection(request: Request): Response | null {
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/v1/")) {
+      const response = await handleApiRequest(request, withDatabase);
+      if (!response) return new Response("Not found", { status: 404 });
+      const origin = request.headers.get("Origin");
+      const headers = new Headers(response.headers);
+      if (origin === "https://venujee0.github.io" || origin === "http://localhost:5173") {
+        headers.set("Access-Control-Allow-Origin", origin);
+        headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+        headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        headers.set("Access-Control-Max-Age", "600");
+        headers.append("Vary", "Origin");
+      }
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
 
     if (!["/_dev/db-check", "/_dev/schema-check", "/_dev/migrate"].includes(url.pathname)) {
       return new Response("Not found", { status: 404 });
