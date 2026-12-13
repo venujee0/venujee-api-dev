@@ -194,6 +194,35 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
       const user = await currentUser(client, request);
       if (!user) return json({ error: "UNAUTHENTICATED" }, 401);
 
+
+      if (path === "/api/v1/profile" && request.method === "GET") {
+        return json({ user });
+      }
+
+      if (path === "/api/v1/profile" && request.method === "PATCH") {
+        const body = await readBody(request);
+        const displayName = typeof body?.displayName === "string" ? body.displayName.trim() : user.display_name;
+        const classLevel = body?.classLevel === null ? null :
+          body?.classLevel === 11 || body?.classLevel === 12 ? body.classLevel : user.class_level;
+        if (displayName.length < 2 || displayName.length > 80) return json({ error: "INVALID_PROFILE" }, 400);
+        const result = await client.query(
+          "UPDATE users SET display_name = $1, class_level = $2, updated_at = now() WHERE id = $3 " +
+          "RETURNING id, email, display_name, class_level, role, auth_provider, email_verified_at, created_at",
+          [displayName, classLevel, user.id],
+        );
+        await audit(client, user.id, "profile.update", "user", user.id);
+        return json({ user: result.rows[0] });
+      }
+
+      if (path === "/api/v1/my/attempts" && request.method === "GET") {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 30));
+        const [tests, pyqs] = await Promise.all([
+          client.query("SELECT id, test_id, attempt_type, status, started_at, submitted_at, score, max_score, correct_count, incorrect_count, unanswered_count FROM test_attempts WHERE user_id = $1 ORDER BY started_at DESC LIMIT $2", [user.id, limit]),
+          client.query("SELECT id, exam, exam_year, session_label, subject, chapter_id, question_id, is_correct, time_taken_seconds, attempted_at FROM pyq_attempts WHERE user_id = $1 ORDER BY attempted_at DESC LIMIT $2", [user.id, limit]),
+        ]);
+        return json({ testAttempts: tests.rows, pyqAttempts: pyqs.rows });
+      }
+
       if (path === "/api/v1/activity" && request.method === "POST") {
         const body = await readBody(request);
         const eventType = typeof body?.eventType === "string" ? body.eventType.trim() : "";
@@ -488,6 +517,22 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
           [limit, offset],
         );
         return json({ users: result.rows, limit, offset });
+      }
+
+
+      const adminUserDetail = /^\/api\/v1\/admin\/users\/([0-9a-f-]{36})$/.exec(path);
+      if (adminUserDetail && request.method === "GET") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const targetId = adminUserDetail[1];
+        const [profile, sessions, activity, attempts, pyqs] = await Promise.all([
+          client.query("SELECT id, email, display_name, class_level, role, auth_provider, status, last_login_at, created_at FROM users WHERE id = $1", [targetId]),
+          client.query("SELECT id, user_agent, expires_at, revoked_at, created_at, last_seen_at FROM auth_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30", [targetId]),
+          client.query("SELECT id, event_type, details, created_at FROM user_activity WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50", [targetId]),
+          client.query("SELECT id, test_id, attempt_type, status, started_at, submitted_at, score, max_score FROM test_attempts WHERE user_id = $1 ORDER BY started_at DESC LIMIT 30", [targetId]),
+          client.query("SELECT id, exam, exam_year, subject, chapter_id, question_id, is_correct, attempted_at FROM pyq_attempts WHERE user_id = $1 ORDER BY attempted_at DESC LIMIT 30", [targetId]),
+        ]);
+        if (!profile.rows[0]) return json({ error: "USER_NOT_FOUND" }, 404);
+        return json({ user: profile.rows[0], sessions: sessions.rows, activity: activity.rows, testAttempts: attempts.rows, pyqAttempts: pyqs.rows });
       }
 
       const adminUserStatus = /^\/api\/v1\/admin\/users\/([0-9a-f-]{36})\/status$/.exec(path);
