@@ -1,3 +1,4 @@
+import initialSchemaSql from "./migrations/0001_initial.sql?raw";
 import { Client } from "pg";
 import { env } from "cloudflare:workers";
 
@@ -41,11 +42,12 @@ export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname !== "/_dev/db-check" && url.pathname !== "/_dev/schema-check") {
+    if (!["/_dev/db-check", "/_dev/schema-check", "/_dev/migrate"].includes(url.pathname)) {
       return new Response("Not found", { status: 404 });
     }
 
-    if (request.method !== "GET") {
+    const expectedMethod = url.pathname === "/_dev/migrate" ? "POST" : "GET";
+    if (request.method !== expectedMethod) {
       return new Response("Method not allowed", { status: 405 });
     }
 
@@ -53,6 +55,34 @@ export default {
     if (authError) return authError;
 
     try {
+      if (url.pathname === "/_dev/migrate") {
+        const migration = await withDatabase(async (client) => {
+          await client.query(initialSchemaSql);
+          const result = await client.query(`
+            SELECT count(*)::int AS table_count
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+          `);
+          const version = await client.query(
+            "SELECT version, name, applied_at FROM schema_migrations WHERE version = $1",
+            ["0001"],
+          );
+          return {
+            tableCount: result.rows[0]?.table_count ?? 0,
+            migration: version.rows[0] ?? null,
+          };
+        });
+
+        if (!migration.migration) throw new Error("Initial schema migration was not recorded");
+        return Response.json({
+          status: "ok",
+          database: "connected",
+          migration: migration.migration,
+          tableCount: migration.tableCount,
+          safety: "additive-idempotent-no-drop-no-truncate",
+        });
+      }
+
       if (url.pathname === "/_dev/db-check") {
         const ok = await withDatabase(async (client) => {
           const result = await client.query("SELECT 1 AS ok");
