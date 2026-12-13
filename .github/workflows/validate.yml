@@ -2,6 +2,8 @@ name: VenuJEE Worker Preview Build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -46,7 +48,7 @@ jobs:
           DB_CHECK_TOKEN="$(openssl rand -hex 32)"
           echo "::add-mask::$DB_CHECK_TOKEN"
 
-          trap 'rm -f .preview-secrets.json' EXIT
+          trap 'rm -f .preview-secrets.json .db-check-response.json' EXIT
 
           DB_CHECK_TOKEN="$DB_CHECK_TOKEN" node --input-type=module -e '
             import { writeFileSync } from "node:fs";
@@ -89,8 +91,6 @@ jobs:
 
           echo "Preview deployment created. Checking protected database endpoint..."
 
-          token_fingerprint="$(printf '%s' "$DB_CHECK_TOKEN" | sha256sum | cut -d' ' -f1)"
-
           http_code="$(curl \
             --silent \
             --show-error \
@@ -98,7 +98,6 @@ jobs:
             -o .db-check-response.json \
             -w "%{http_code}" \
             -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
-            -H "X-DB-Check-Fingerprint: ${token_fingerprint}" \
             "${preview_url}/_dev/db-check")"
 
           response="$(cat .db-check-response.json)"
