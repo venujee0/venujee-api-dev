@@ -46,10 +46,10 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
 function validEmail(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
-async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+async function readBody(request: Request, maxBytes = 16_384): Promise<Record<string, unknown> | null> {
   try {
     const raw = await request.text();
-    if (raw.length > 16_384) return null;
+    if (raw.length > maxBytes) return null;
     const value: unknown = JSON.parse(raw);
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch { return null; }
@@ -306,6 +306,137 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         return json({ report: result.rows[0] }, 201);
       }
 
+
+
+      if (path === "/api/v1/question-bank" && request.method === "GET") {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 30));
+        const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+        const filters: string[] = [];
+        const values: unknown[] = [];
+        const addFilter = (column: string, value: unknown) => {
+          if (typeof value !== "string" || !value.trim()) return;
+          values.push(value.trim());
+          filters.push(column + " = $" + values.length);
+        };
+        addFilter("subject", url.searchParams.get("subject"));
+        addFilter("chapter_id", url.searchParams.get("chapterId"));
+        addFilter("topic_id", url.searchParams.get("topicId"));
+        addFilter("difficulty", url.searchParams.get("difficulty"));
+        addFilter("exam", url.searchParams.get("exam"));
+        if (url.searchParams.get("classLevel") === "11" || url.searchParams.get("classLevel") === "12") {
+          values.push(Number(url.searchParams.get("classLevel")));
+          filters.push("class_level = $" + values.length);
+        }
+        if (url.searchParams.get("pyq") === "true") filters.push("is_pyq = true");
+        values.push(limit);
+        const limitParam = values.length;
+        values.push(offset);
+        const result = await client.query(
+          "SELECT id, external_id, class_level, subject, chapter_id, topic_id, exam, exam_year, session_label, question_type, question, options, difficulty, source, is_pyq, marks, negative_marks " +
+          "FROM question_bank_items " + (filters.length ? "WHERE " + filters.join(" AND ") : "") +
+          " ORDER BY created_at DESC LIMIT $" + limitParam + " OFFSET $" + values.length,
+          values,
+        );
+        return json({ questions: result.rows, limit, offset });
+      }
+
+      const bankQuestion = /^\/api\/v1\/question-bank\/([0-9a-f-]{36})$/.exec(path);
+      if (bankQuestion && request.method === "GET") {
+        const result = await client.query(
+          "SELECT id, external_id, class_level, subject, chapter_id, topic_id, exam, exam_year, session_label, question_type, question, options, difficulty, source, is_pyq, marks, negative_marks FROM question_bank_items WHERE id = $1",
+          [bankQuestion[1]],
+        );
+        return result.rows[0] ? json({ question: result.rows[0] }) : json({ error: "QUESTION_NOT_FOUND" }, 404);
+      }
+
+      const bankAnswer = /^\/api\/v1\/question-bank\/([0-9a-f-]{36})\/answer$/.exec(path);
+      if (bankAnswer && request.method === "POST") {
+        const body = await readBody(request);
+        if (body?.selectedAnswer === undefined) return json({ error: "ANSWER_REQUIRED" }, 400);
+        const item = await client.query(
+          "SELECT id, external_id, exam, exam_year, session_label, subject, chapter_id, question_type, answer_key, explanation, marks, negative_marks FROM question_bank_items WHERE id = $1",
+          [bankAnswer[1]],
+        );
+        const q = item.rows[0];
+        if (!q) return json({ error: "QUESTION_NOT_FOUND" }, 404);
+        const isCorrect = answersMatch(q.answer_key, body.selectedAnswer, q.question_type);
+        const timeTaken = Number.isInteger(body.timeTakenSeconds) && Number(body.timeTakenSeconds) >= 0
+          ? Number(body.timeTakenSeconds) : null;
+        const attempt = await client.query(
+          "INSERT INTO pyq_attempts(user_id, exam, exam_year, session_label, subject, chapter_id, question_id, selected_answer, is_correct, time_taken_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) RETURNING id, attempted_at",
+          [user.id, q.exam ?? "Practice", q.exam_year, q.session_label, q.subject, q.chapter_id,
+            q.external_id, JSON.stringify(body.selectedAnswer), isCorrect, timeTaken],
+        );
+        return json({
+          attempt: attempt.rows[0],
+          result: { isCorrect, score: isCorrect ? Number(q.marks) : -Number(q.negative_marks), correctAnswer: q.answer_key, explanation: q.explanation },
+        }, 201);
+      }
+
+      if (path === "/api/v1/admin/question-bank/import" && request.method === "POST") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request, 1_000_000);
+        if (!Array.isArray(body?.records) || body.records.length < 1 || body.records.length > 500) {
+          return json({ error: "INVALID_IMPORT_BATCH", message: "Submit between 1 and 500 records per batch." }, 400);
+        }
+        const batch = await client.query(
+          "INSERT INTO question_bank_import_batches(source_system, source_file, total_records, started_by, metadata) VALUES ($1,$2,$3,$4,$5::jsonb) RETURNING id",
+          [typeof body.sourceSystem === "string" ? body.sourceSystem.slice(0, 80) : "manual",
+            typeof body.sourceFile === "string" ? body.sourceFile.slice(0, 240) : null,
+            body.records.length, user.id, JSON.stringify(body.metadata && typeof body.metadata === "object" ? body.metadata : {})],
+        );
+        const batchId = batch.rows[0].id;
+        let imported = 0;
+        let skipped = 0;
+        let failed = 0;
+        for (const raw of body.records) {
+          const q = raw as Record<string, unknown>;
+          const externalId = typeof q.externalId === "string" ? q.externalId.trim().slice(0, 180) : "";
+          const questionType = typeof q.questionType === "string" ? q.questionType : "";
+          if (!externalId || typeof q.subject !== "string" || !q.question || q.answerKey === undefined ||
+              !["single_choice", "multiple_choice", "numerical", "integer", "assertion_reason", "comprehension"].includes(questionType)) {
+            failed++;
+            continue;
+          }
+          try {
+            const inserted = await client.query(
+              "INSERT INTO question_bank_items(external_id, class_level, subject, chapter_id, topic_id, exam, exam_year, session_label, question_type, question, options, answer_key, explanation, difficulty, source, is_pyq, marks, negative_marks, import_batch_id, created_by) " +
+              "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14,$15,$16,$17,$18,$19,$20) " +
+              "ON CONFLICT (external_id) DO NOTHING RETURNING id",
+              [externalId, q.classLevel === 11 || q.classLevel === 12 ? q.classLevel : null,
+                q.subject.slice(0, 40), typeof q.chapterId === "string" ? q.chapterId.slice(0, 120) : null,
+                typeof q.topicId === "string" ? q.topicId.slice(0, 120) : null,
+                typeof q.exam === "string" ? q.exam.slice(0, 60) : null,
+                Number.isInteger(q.examYear) ? q.examYear : null,
+                typeof q.sessionLabel === "string" ? q.sessionLabel.slice(0, 60) : null,
+                questionType, JSON.stringify(q.question), q.options === undefined ? null : JSON.stringify(q.options),
+                JSON.stringify(q.answerKey), q.explanation === undefined ? null : JSON.stringify(q.explanation),
+                typeof q.difficulty === "string" ? q.difficulty : null,
+                typeof q.source === "string" ? q.source.slice(0, 160) : null, q.isPyq === true,
+                Number(q.marks) || 4, Number(q.negativeMarks) || 1, batchId, user.id],
+            );
+            if (inserted.rowCount) imported++;
+            else skipped++;
+          } catch {
+            failed++;
+          }
+        }
+        const status = failed > 0 ? "completed_with_errors" : "completed";
+        await client.query(
+          "UPDATE question_bank_import_batches SET imported_records=$1, skipped_records=$2, failed_records=$3, status=$4, completed_at=now() WHERE id=$5",
+          [imported, skipped, failed, status, batchId],
+        );
+        await audit(client, user.id, "question_bank.import", "import_batch", batchId);
+        return json({ batchId, total: body.records.length, imported, skipped, failed, status }, 201);
+      }
+
+      if (path === "/api/v1/admin/question-bank/imports" && request.method === "GET") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const result = await client.query(
+          "SELECT id, source_system, source_file, total_records, imported_records, skipped_records, failed_records, status, started_at, completed_at FROM question_bank_import_batches ORDER BY started_at DESC LIMIT 100",
+        );
+        return json({ imports: result.rows });
+      }
 
       if (path === "/api/v1/tests" && request.method === "GET") {
         const result = await client.query(
