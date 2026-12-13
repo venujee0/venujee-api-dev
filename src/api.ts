@@ -116,7 +116,8 @@ function answersMatch(expected: unknown, actual: unknown, type: string): boolean
 }
 
 export async function handleApiRequest(request: Request, withDatabase: DbRunner): Promise<Response | null> {
-  const path = new URL(request.url).pathname;
+  const url = new URL(request.url);
+  const path = url.pathname;
   if (!path.startsWith("/api/v1/")) return null;
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
 
