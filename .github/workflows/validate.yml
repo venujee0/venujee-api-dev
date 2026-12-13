@@ -84,15 +84,22 @@ jobs:
 
           echo "Preview deployment created. Checking protected database endpoint..."
 
-          response="$(curl \
-            --fail-with-body \
+          http_code="$(curl \
             --silent \
             --show-error \
             --max-time 30 \
+            -o .db-check-response.json \
+            -w "%{http_code}" \
             -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
             "${preview_url}/_dev/db-check")"
 
-          printf '%s\n' "$response"
+          response="$(cat .db-check-response.json)"
+          printf 'HTTP %s\n%s\n' "$http_code" "$response"
+
+          if [ "$http_code" != "200" ]; then
+            echo "Neon verification endpoint returned HTTP $http_code." >&2
+            exit 1
+          fi
 
           printf '%s' "$response" | node --input-type=module -e '
             let input = "";
