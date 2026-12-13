@@ -94,6 +94,27 @@ async function audit(client: Client, userId: string, action: string, resourceTyp
     [userId, action, resourceType, resourceId ?? null]);
 }
 
+
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => [key, stableValue(item)]));
+  }
+  return value;
+}
+function answersMatch(expected: unknown, actual: unknown, type: string): boolean {
+  if (expected === null || expected === undefined || actual === null || actual === undefined) return false;
+  if (type === "numerical" || type === "integer") {
+    const a = Number(expected);
+    const b = Number(actual);
+    return Number.isFinite(a) && Number.isFinite(b) &&
+      (type === "integer" ? a === b : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)));
+  }
+  return JSON.stringify(stableValue(expected)) === JSON.stringify(stableValue(actual));
+}
+
 export async function handleApiRequest(request: Request, withDatabase: DbRunner): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (!path.startsWith("/api/v1/")) return null;
@@ -213,6 +234,192 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         const result = await client.query("INSERT INTO reports(user_id, report_type, target_type, target_id, details) VALUES ($1, $2, $3, $4, $5) RETURNING id, status, created_at",
           [user.id, reportType, targetType, targetId, details]);
         return json({ report: result.rows[0] }, 201);
+      }
+
+
+      if (path === "/api/v1/tests" && request.method === "GET") {
+        const result = await client.query(
+          "SELECT id, title, description, class_level, subject, duration_seconds, total_marks, negative_marks, question_count, language, published_at FROM mock_tests WHERE status = 'published' ORDER BY published_at DESC LIMIT 100",
+        );
+        return json({ tests: result.rows });
+      }
+
+      const testMatch = /^\\/api\\/v1\\/tests\\/([0-9a-f-]{36})(?:\\/(start|submit))?$/.exec(path);
+      if (testMatch) {
+        const testId = testMatch[1];
+        const action = testMatch[2] ?? "detail";
+        if (action === "detail" && request.method === "GET") {
+          const test = await client.query(
+            "SELECT id, title, description, class_level, subject, duration_seconds, total_marks, negative_marks, question_count, language FROM mock_tests WHERE id = $1 AND status = 'published'",
+            [testId],
+          );
+          if (!test.rows[0]) return json({ error: "TEST_NOT_FOUND" }, 404);
+          const questions = await client.query(
+            "SELECT id, position, question_type, subject, chapter_id, topic_id, question, options, marks, negative_marks FROM mock_test_questions WHERE test_id = $1 ORDER BY position",
+            [testId],
+          );
+          return json({ test: test.rows[0], questions: questions.rows });
+        }
+        if (action === "start" && request.method === "POST") {
+          const test = await client.query("SELECT id FROM mock_tests WHERE id = $1 AND status = 'published'", [testId]);
+          if (!test.rows[0]) return json({ error: "TEST_NOT_FOUND" }, 404);
+          const result = await client.query(
+            "INSERT INTO test_attempts(user_id, test_id, attempt_type, status) VALUES ($1, $2, 'mock', 'in_progress') RETURNING id, started_at",
+            [user.id, testId],
+          );
+          await client.query("INSERT INTO user_activity(user_id, event_type, details) VALUES ($1, 'test_started', jsonb_build_object('testId', $2))",
+            [user.id, testId]);
+          return json({ attempt: result.rows[0] }, 201);
+        }
+        if (action === "submit" && request.method === "POST") {
+          const body = await readBody(request);
+          const attemptId = typeof body?.attemptId === "string" ? body.attemptId : "";
+          const answers = body?.answers && typeof body.answers === "object" && !Array.isArray(body.answers)
+            ? body.answers as Record<string, unknown> : null;
+          if (!/^[0-9a-f-]{36}$/i.test(attemptId) || !answers) return json({ error: "INVALID_SUBMISSION" }, 400);
+          await client.query("BEGIN");
+          try {
+            const attempt = await client.query(
+              "SELECT id FROM test_attempts WHERE id = $1 AND test_id = $2 AND user_id = $3 AND status = 'in_progress' FOR UPDATE",
+              [attemptId, testId, user.id],
+            );
+            if (!attempt.rows[0]) {
+              await client.query("ROLLBACK");
+              return json({ error: "ATTEMPT_NOT_FOUND_OR_ALREADY_SUBMITTED" }, 409);
+            }
+            const questions = await client.query(
+              "SELECT id, question_type, answer_key, explanation, marks, negative_marks FROM mock_test_questions WHERE test_id = $1 ORDER BY position",
+              [testId],
+            );
+            let score = 0;
+            let correct = 0;
+            let incorrect = 0;
+            let unanswered = 0;
+            const review = [];
+            for (const question of questions.rows) {
+              const selected = answers[String(question.id)];
+              const hasAnswer = selected !== undefined && selected !== null && selected !== "";
+              if (!hasAnswer) unanswered++;
+              else if (answersMatch(question.answer_key, selected, question.question_type)) {
+                correct++;
+                score += Number(question.marks);
+              } else {
+                incorrect++;
+                score -= Number(question.negative_marks);
+              }
+              review.push({
+                questionId: question.id,
+                selectedAnswer: hasAnswer ? selected : null,
+                correctAnswer: question.answer_key,
+                explanation: question.explanation,
+                isCorrect: hasAnswer ? answersMatch(question.answer_key, selected, question.question_type) : false,
+              });
+            }
+            const summary = { correct, incorrect, unanswered, total: questions.rows.length };
+            const maxScore = questions.rows.reduce((sum, q) => sum + Number(q.marks), 0);
+            const elapsed = await client.query(
+              "UPDATE test_attempts SET status = 'evaluated', submitted_at = now(), time_taken_seconds = GREATEST(0, floor(extract(epoch FROM (now() - started_at)))::int), score = $1, max_score = $2, correct_count = $3, incorrect_count = $4, unanswered_count = $5, answers = $6::jsonb, result_summary = $7::jsonb WHERE id = $8 RETURNING submitted_at, time_taken_seconds",
+              [score, maxScore, correct, incorrect, unanswered, JSON.stringify(answers), JSON.stringify(summary), attemptId],
+            );
+            await client.query("INSERT INTO user_activity(user_id, event_type, details) VALUES ($1, 'test_submitted', jsonb_build_object('testId', $2, 'attemptId', $3, 'score', $4))",
+              [user.id, testId, attemptId, score]);
+            await client.query("COMMIT");
+            return json({ result: { attemptId, score, maxScore, ...summary, ...elapsed.rows[0] }, review });
+          } catch (error) {
+            await client.query("ROLLBACK").catch(() => {});
+            throw error;
+          }
+        }
+        return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+      }
+
+      if (path === "/api/v1/pyq/attempts" && request.method === "POST") {
+        const body = await readBody(request);
+        const exam = typeof body?.exam === "string" ? body.exam.slice(0, 60) : "JEE Main";
+        const examYear = Number.isInteger(body?.examYear) ? Number(body?.examYear) : null;
+        const sessionLabel = typeof body?.sessionLabel === "string" ? body.sessionLabel.slice(0, 60) : null;
+        const subject = typeof body?.subject === "string" ? body.subject.slice(0, 40) : "";
+        const chapterId = typeof body?.chapterId === "string" ? body.chapterId.slice(0, 100) : null;
+        const questionId = typeof body?.questionId === "string" ? body.questionId.slice(0, 160) : "";
+        const selectedAnswer = body?.selectedAnswer === undefined ? null : JSON.stringify(body.selectedAnswer);
+        const timeTaken = Number.isInteger(body?.timeTakenSeconds) && Number(body.timeTakenSeconds) >= 0
+          ? Number(body.timeTakenSeconds) : null;
+        if (!subject || !questionId) return json({ error: "INVALID_PYQ_ATTEMPT" }, 400);
+        const result = await client.query(
+          "INSERT INTO pyq_attempts(user_id, exam, exam_year, session_label, subject, chapter_id, question_id, selected_answer, time_taken_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) RETURNING id, attempted_at",
+          [user.id, exam, examYear, sessionLabel, subject, chapterId, questionId, selectedAnswer, timeTaken],
+        );
+        return json({ attempt: result.rows[0] }, 201);
+      }
+
+      if (path === "/api/v1/admin/tests" && request.method === "POST") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        const title = typeof body?.title === "string" ? body.title.trim().slice(0, 180) : "";
+        const duration = Number(body?.durationSeconds);
+        const classLevel = body?.classLevel === 11 || body?.classLevel === 12 ? body.classLevel : null;
+        if (title.length < 3 || !Number.isInteger(duration) || duration < 60 || duration > 14400) {
+          return json({ error: "INVALID_TEST" }, 400);
+        }
+        const result = await client.query(
+          "INSERT INTO mock_tests(title, description, class_level, subject, duration_seconds, total_marks, negative_marks, language, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9) RETURNING id, title, status, created_at",
+          [title, typeof body?.description === "string" ? body.description.slice(0, 2000) : null,
+            classLevel, typeof body?.subject === "string" ? body.subject.slice(0, 40) : null, duration,
+            Number(body?.totalMarks) || 0, Number(body?.negativeMarks) || 0,
+            ["hi", "en", "bilingual"].includes(String(body?.language)) ? body?.language : "bilingual", user.id],
+        );
+        await audit(client, user.id, "test.create", "mock_test", result.rows[0].id);
+        return json({ test: result.rows[0] }, 201);
+      }
+
+      const adminQuestionMatch = /^\\/api\\/v1\\/admin\\/tests\\/([0-9a-f-]{36})\\/questions$/.exec(path);
+      if (adminQuestionMatch && request.method === "POST") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        if (!Array.isArray(body?.questions) || body.questions.length < 1 || body.questions.length > 500) {
+          return json({ error: "INVALID_QUESTION_BATCH" }, 400);
+        }
+        await client.query("BEGIN");
+        try {
+          const testId = adminQuestionMatch[1];
+          for (let i = 0; i < body.questions.length; i++) {
+            const q = body.questions[i] as Record<string, unknown>;
+            const type = String(q.questionType ?? "");
+            if (!["single_choice", "multiple_choice", "numerical", "integer"].includes(type) ||
+                typeof q.subject !== "string" || !q.question || q.answerKey === undefined) {
+              throw new Error("Invalid question payload at index " + i);
+            }
+            await client.query(
+              "INSERT INTO mock_test_questions(test_id, position, question_type, subject, chapter_id, topic_id, question, options, answer_key, explanation, marks, negative_marks) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12)",
+              [testId, i + 1, type, q.subject.slice(0, 40),
+                typeof q.chapterId === "string" ? q.chapterId.slice(0, 120) : null,
+                typeof q.topicId === "string" ? q.topicId.slice(0, 120) : null,
+                JSON.stringify(q.question), q.options === undefined ? null : JSON.stringify(q.options),
+                JSON.stringify(q.answerKey), q.explanation === undefined ? null : JSON.stringify(q.explanation),
+                Number(q.marks) || 4, Number(q.negativeMarks) || 1],
+            );
+          }
+          await client.query("UPDATE mock_tests SET question_count = (SELECT count(*) FROM mock_test_questions WHERE test_id = $1), updated_at = now() WHERE id = $1", [testId]);
+          await audit(client, user.id, "test.questions.import", "mock_test", testId);
+          await client.query("COMMIT");
+          return json({ status: "ok", imported: body.questions.length }, 201);
+        } catch (error) {
+          await client.query("ROLLBACK").catch(() => {});
+          return json({ error: "QUESTION_IMPORT_FAILED", message: error instanceof Error ? error.message : "Invalid question batch" }, 400);
+        }
+      }
+
+      if (path === "/api/v1/admin/tests/publish" && request.method === "POST") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        const testId = typeof body?.testId === "string" ? body.testId : "";
+        const result = await client.query(
+          "UPDATE mock_tests SET status = 'published', published_at = now(), updated_at = now() WHERE id = $1 AND status = 'draft' AND question_count > 0 RETURNING id, title, status, published_at",
+          [testId],
+        );
+        if (!result.rows[0]) return json({ error: "TEST_NOT_FOUND_OR_EMPTY" }, 409);
+        await audit(client, user.id, "test.publish", "mock_test", testId);
+        return json({ test: result.rows[0] });
       }
 
       if (path === "/api/v1/notifications" && request.method === "GET") {
