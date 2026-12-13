@@ -60,6 +60,7 @@ it("handles VenuJEE API preflight requests with the configured website origin", 
   expect(response.status).toBe(204);
   expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://venujee0.github.io");
   expect(response.headers.get("Access-Control-Allow-Headers")).toBe("Authorization, Content-Type");
+  expect(response.headers.get("Access-Control-Allow-Methods")).toContain("DELETE");
 });
 
 it("allows only GET requests to the data-count endpoint", async () => {
