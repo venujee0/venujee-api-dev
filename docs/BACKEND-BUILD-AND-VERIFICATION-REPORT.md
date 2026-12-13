@@ -106,8 +106,8 @@ Base path: `/api/v1`.
 
 ## 5. Verification evidence
 
-Successful CI run for the TypeScript fix and full preview check:
-- Run: https://github.com/venujee0/venujee-api-dev/actions/runs/49164412275
+Latest successful CI run after the CORS, database audit and workflow-concurrency fixes:
+- Run: https://github.com/venujee0/venujee-api-dev/actions/runs/49164599239
 - Worker tests: 17 passed.
 - TypeScript type-check: passed.
 - Backup/restore shell syntax validation: passed.
