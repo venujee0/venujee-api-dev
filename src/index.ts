@@ -26,27 +26,8 @@ export default {
       );
     }
 
-    const authorization = request.headers.get("Authorization");
-    if (authorization !== `Bearer ${expectedToken}`) {
-      const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(expectedToken),
-      );
-      const expectedFingerprint = Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-
-      return Response.json(
-        {
-          status: "error",
-          code: "INVALID_DB_CHECK_TOKEN",
-          authorizationHeaderPresent: authorization !== null,
-          authorizationHeaderLength: authorization?.length ?? 0,
-          tokenFingerprintMatches:
-            request.headers.get("X-DB-Check-Fingerprint") === expectedFingerprint,
-        },
-        { status: 401 },
-      );
+    if (request.headers.get("Authorization") !== `Bearer ${expectedToken}`) {
+      return new Response("Unauthorized", { status: 401 });
     }
 
     const client = new Client({
