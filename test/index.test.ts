@@ -1,34 +1,38 @@
 import { exports } from "cloudflare:workers";
 import { expect, it } from "vite-plus/test";
 
-it("returns 404 for paths outside the temporary database-check endpoint", async () => {
-	const response = await exports.default.fetch(
-		new Request("https://example.com/"),
-	);
-
-	expect(response.status).toBe(404);
-	expect(await response.text()).toBe("Not found");
+it("returns 404 for paths outside the temporary database inspection endpoints", async () => {
+  const response = await exports.default.fetch(new Request("https://example.com/"));
+  expect(response.status).toBe(404);
+  expect(await response.text()).toBe("Not found");
 });
 
 it("allows only GET requests to the database-check endpoint", async () => {
-	const response = await exports.default.fetch(
-		new Request("https://example.com/_dev/db-check", {
-			method: "POST",
-		}),
-	);
+  const response = await exports.default.fetch(new Request("https://example.com/_dev/db-check", { method: "POST" }));
+  expect(response.status).toBe(405);
+  expect(await response.text()).toBe("Method not allowed");
+});
 
-	expect(response.status).toBe(405);
-	expect(await response.text()).toBe("Method not allowed");
+it("allows only GET requests to the schema-check endpoint", async () => {
+  const response = await exports.default.fetch(new Request("https://example.com/_dev/schema-check", { method: "POST" }));
+  expect(response.status).toBe(405);
+  expect(await response.text()).toBe("Method not allowed");
 });
 
 it("reports when the database-check token binding is not configured", async () => {
-	const response = await exports.default.fetch(
-		new Request("https://example.com/_dev/db-check"),
-	);
+  const response = await exports.default.fetch(new Request("https://example.com/_dev/db-check"));
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({
+    status: "error",
+    code: "DB_CHECK_TOKEN_NOT_CONFIGURED",
+  });
+});
 
-	expect(response.status).toBe(503);
-	expect(await response.json()).toEqual({
-		status: "error",
-		code: "DB_CHECK_TOKEN_NOT_CONFIGURED",
-	});
+it("reports when the schema-check token binding is not configured", async () => {
+  const response = await exports.default.fetch(new Request("https://example.com/_dev/schema-check"));
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({
+    status: "error",
+    code: "DB_CHECK_TOKEN_NOT_CONFIGURED",
+  });
 });
