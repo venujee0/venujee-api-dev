@@ -55,7 +55,7 @@ jobs:
             --preview-name test44-neon-check \
             --secrets-file .preview-secrets.json)"
 
-          printf '%s\\n' "$output"
+          printf '%s\n' "$output"
 
           preview_url="$(
             printf '%s' "$output" | node --input-type=module -e '
@@ -89,7 +89,7 @@ jobs:
             -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
             "${PREVIEW_URL}/_dev/db-check")"
 
-          printf '%s\\n' "$response"
+          printf '%s\n' "$response"
 
           printf '%s' "$response" | node --input-type=module -e '
             let input = "";
