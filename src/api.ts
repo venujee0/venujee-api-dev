@@ -505,13 +505,16 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
           await client.query("BEGIN");
           try {
             const attempt = await client.query(
-              "SELECT id FROM test_attempts WHERE id = $1 AND test_id = $2 AND user_id = $3 AND status = 'in_progress' FOR UPDATE",
+              "SELECT a.id, a.started_at, t.duration_seconds FROM test_attempts a JOIN mock_tests t ON t.id = a.test_id WHERE a.id = $1 AND a.test_id = $2 AND a.user_id = $3 AND a.status = 'in_progress' FOR UPDATE OF a",
               [attemptId, testId, user.id],
             );
             if (!attempt.rows[0]) {
               await client.query("ROLLBACK");
               return json({ error: "ATTEMPT_NOT_FOUND_OR_ALREADY_SUBMITTED" }, 409);
             }
+            const elapsedSeconds = Math.max(0, Math.floor((Date.now() - new Date(attempt.rows[0].started_at).getTime()) / 1000));
+            const durationSeconds = Number(attempt.rows[0].duration_seconds);
+            const timeExpired = elapsedSeconds > durationSeconds;
             const questions = await client.query(
               "SELECT id, question_type, answer_key, explanation, marks, negative_marks FROM mock_test_questions WHERE test_id = $1 ORDER BY position",
               [testId],
@@ -543,13 +546,14 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
             const summary = { correct, incorrect, unanswered, total: questions.rows.length };
             const maxScore = questions.rows.reduce((sum, q) => sum + Number(q.marks), 0);
             const elapsed = await client.query(
-              "UPDATE test_attempts SET status = 'evaluated', submitted_at = now(), time_taken_seconds = GREATEST(0, floor(extract(epoch FROM (now() - started_at)))::int), score = $1, max_score = $2, correct_count = $3, incorrect_count = $4, unanswered_count = $5, answers = $6::jsonb, result_summary = $7::jsonb WHERE id = $8 RETURNING submitted_at, time_taken_seconds",
-              [score, maxScore, correct, incorrect, unanswered, JSON.stringify(answers), JSON.stringify(summary), attemptId],
+              "UPDATE test_attempts SET status = $1, submitted_at = now(), time_taken_seconds = $2, score = $3, max_score = $4, correct_count = $5, incorrect_count = $6, unanswered_count = $7, answers = $8::jsonb, result_summary = $9::jsonb WHERE id = $10 RETURNING submitted_at, time_taken_seconds",
+              [timeExpired ? "expired" : "evaluated", Math.min(elapsedSeconds, durationSeconds), score, maxScore,
+                correct, incorrect, unanswered, JSON.stringify(answers), JSON.stringify(summary), attemptId],
             );
             await client.query("INSERT INTO user_activity(user_id, event_type, details) VALUES ($1, 'test_submitted', jsonb_build_object('testId', $2, 'attemptId', $3, 'score', $4))",
               [user.id, testId, attemptId, score]);
             await client.query("COMMIT");
-            return json({ result: { attemptId, score, maxScore, ...summary, ...elapsed.rows[0] }, review });
+            return json({ result: { attemptId, score, maxScore, status: timeExpired ? "expired" : "evaluated", timeExpired, ...summary, ...elapsed.rows[0] }, review });
           } catch (error) {
             await client.query("ROLLBACK").catch(() => {});
             throw error;
