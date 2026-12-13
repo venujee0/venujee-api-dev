@@ -195,6 +195,24 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
       if (!user) return json({ error: "UNAUTHENTICATED" }, 401);
 
 
+
+      if (path === "/api/v1/auth/sessions" && request.method === "GET") {
+        const result = await client.query(
+          "SELECT id, user_agent, expires_at, revoked_at, created_at, last_seen_at FROM auth_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50",
+          [user.id],
+        );
+        return json({ sessions: result.rows });
+      }
+
+      const ownSessionRevoke = /^\/api\/v1\/auth\/sessions\/([0-9a-f-]{36})$/.exec(path);
+      if (ownSessionRevoke && request.method === "DELETE") {
+        const result = await client.query(
+          "UPDATE auth_sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id",
+          [ownSessionRevoke[1], user.id],
+        );
+        return result.rows[0] ? json({ status: "revoked" }) : json({ error: "SESSION_NOT_FOUND" }, 404);
+      }
+
       if (path === "/api/v1/profile" && request.method === "GET") {
         return json({ user });
       }
@@ -519,6 +537,22 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         return json({ users: result.rows, limit, offset });
       }
 
+
+
+      const adminUserRole = /^\/api\/v1\/admin\/users\/([0-9a-f-]{36})\/role$/.exec(path);
+      if (adminUserRole && request.method === "PATCH") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        const role = body?.role;
+        if (!["student", "admin"].includes(String(role))) return json({ error: "INVALID_ROLE" }, 400);
+        const result = await client.query(
+          "UPDATE users SET role = $1, updated_at = now() WHERE id = $2 RETURNING id, email, role",
+          [role, adminUserRole[1]],
+        );
+        if (!result.rows[0]) return json({ error: "USER_NOT_FOUND" }, 404);
+        await audit(client, user.id, "user.role", "user", adminUserRole[1]);
+        return json({ user: result.rows[0] });
+      }
 
       const adminUserDetail = /^\/api\/v1\/admin\/users\/([0-9a-f-]{36})$/.exec(path);
       if (adminUserDetail && request.method === "GET") {
