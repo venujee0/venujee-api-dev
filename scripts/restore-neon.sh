@@ -17,5 +17,5 @@ if [ "${RESTORE_CONFIRM:-}" != "I_UNDERSTAND" ]; then
 fi
 
 # Deliberately no --clean or --if-exists: never drop existing target objects.
-pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" "$BACKUP_FILE"
+pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="$DATABASE_URL" "$BACKUP_FILE"
 echo "Restore completed. Run the schema and application verification checks before use."
