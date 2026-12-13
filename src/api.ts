@@ -244,7 +244,7 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         return json({ tests: result.rows });
       }
 
-      const testMatch = /^\\/api\\/v1\\/tests\\/([0-9a-f-]{36})(?:\\/(start|submit))?$/.exec(path);
+      const testMatch = /^\/api\/v1\/tests\/([0-9a-f-]{36})(?:\/(start|submit))?$/.exec(path);
       if (testMatch) {
         const testId = testMatch[1];
         const action = testMatch[2] ?? "detail";
@@ -372,7 +372,7 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         return json({ test: result.rows[0] }, 201);
       }
 
-      const adminQuestionMatch = /^\\/api\\/v1\\/admin\\/tests\\/([0-9a-f-]{36})\\/questions$/.exec(path);
+      const adminQuestionMatch = /^\/api\/v1\/admin\/tests\/([0-9a-f-]{36})\/questions$/.exec(path);
       if (adminQuestionMatch && request.method === "POST") {
         if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
         const body = await readBody(request);
