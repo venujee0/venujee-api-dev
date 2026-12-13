@@ -1,4 +1,4 @@
-name: VenuJEE Worker Build Validation
+name: VenuJEE Worker Preview Build
 
 on:
   workflow_dispatch:
@@ -9,7 +9,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,3 +23,11 @@ jobs:
 
       - name: Build Worker
         run: npm run build
+
+      - name: Upload Preview build
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-preview-build
+          path: .cloudflare/output/
+          if-no-files-found: error
+          retention-days: 1
