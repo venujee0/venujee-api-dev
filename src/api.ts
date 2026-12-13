@@ -196,6 +196,28 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
 
 
 
+
+      if (path === "/api/v1/auth/change-password" && request.method === "POST") {
+        const body = await readBody(request);
+        const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
+        const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
+        if (newPassword.length < 12 || newPassword.length > 128) {
+          return json({ error: "INVALID_NEW_PASSWORD", message: "New password must contain 12–128 characters." }, 400);
+        }
+        const account = await client.query("SELECT password_hash FROM users WHERE id = $1 AND status = 'active'", [user.id]);
+        if (!account.rows[0]?.password_hash) return json({ error: "PASSWORD_LOGIN_NOT_ENABLED" }, 409);
+        if (!(await verifyPassword(currentPassword, String(account.rows[0].password_hash)))) {
+          return json({ error: "CURRENT_PASSWORD_INCORRECT" }, 401);
+        }
+        const match = /^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(request.headers.get("Authorization") ?? "");
+        if (!match) return json({ error: "UNAUTHENTICATED" }, 401);
+        const currentTokenHash = await sha256(match[1]);
+        await client.query("UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2", [await passwordHash(newPassword), user.id]);
+        await client.query("UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND token_hash <> $2 AND revoked_at IS NULL", [user.id, currentTokenHash]);
+        await audit(client, user.id, "auth.password.change", "user", user.id);
+        return json({ status: "password_changed", otherSessionsRevoked: true });
+      }
+
       if (path === "/api/v1/auth/sessions" && request.method === "GET") {
         const result = await client.query(
           "SELECT id, user_agent, expires_at, revoked_at, created_at, last_seen_at FROM auth_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50",
