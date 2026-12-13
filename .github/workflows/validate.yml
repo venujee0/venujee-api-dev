@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ven ujee-api-preview
+  group: venujee-api-preview
   cancel-in-progress: true
 
 jobs:
