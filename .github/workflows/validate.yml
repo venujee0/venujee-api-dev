@@ -134,7 +134,7 @@ jobs:
             "${preview_url}/_dev/migrate")"
 
           migration_response="$(cat .migration-response.json)"
-          printf 'Migration HTTP %s\\n%s\\n' "$migration_http_code" "$migration_response"
+          printf 'Migration HTTP %s\n%s\n' "$migration_http_code" "$migration_response"
 
           if [ "$migration_http_code" != "200" ]; then
             echo "Neon migration returned HTTP $migration_http_code." >&2
@@ -150,7 +150,7 @@ jobs:
                 result.safety !== "additive-idempotent-no-drop-no-truncate") {
               throw new Error("Neon baseline migration did not return the expected verification response.");
             }
-            process.stdout.write(`Applied migrations through ${result.migration.version}; ${result.tableCount} public tables now exist.\\n`);
+            process.stdout.write(`Applied migrations through ${result.migration.version}; ${result.tableCount} public tables now exist.\n`);
           '
 
           echo "Smoke-testing the VenuJEE v1 API against Neon..."
@@ -159,7 +159,7 @@ jobs:
             -o .api-health-response.json -w "%{http_code}" \
             "${preview_url}/api/v1/health")"
           api_health_response="$(cat .api-health-response.json)"
-          printf 'API health HTTP %s\\n%s\\n' "$api_health_code" "$api_health_response"
+          printf 'API health HTTP %s\n%s\n' "$api_health_code" "$api_health_response"
           if [ "$api_health_code" != "200" ]; then
             echo "VenuJEE API health endpoint failed." >&2
             exit 1
@@ -178,7 +178,7 @@ jobs:
             -o .api-auth-response.json -w "%{http_code}" \
             "${preview_url}/api/v1/auth/me")"
           auth_guard_response="$(cat .api-auth-response.json)"
-          printf 'Unauthenticated account endpoint HTTP %s\\n%s\\n' "$auth_guard_code" "$auth_guard_response"
+          printf 'Unauthenticated account endpoint HTTP %s\n%s\n' "$auth_guard_code" "$auth_guard_response"
           if [ "$auth_guard_code" != "401" ]; then
             echo "VenuJEE account endpoint did not reject an unauthenticated request." >&2
             exit 1
@@ -219,10 +219,10 @@ jobs:
           data_http_code="$(curl \
             --silent --show-error --max-time 60 \
             -o .data-check-response.json -w "%{http_code}" \
-            -H "Authorization: Bearer \${DB_CHECK_TOKEN}" \
-            "\${preview_url}/_dev/data-check")"
+            -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
+            "${preview_url}/_dev/data-check")"
           data_response="$(cat .data-check-response.json)"
-          printf 'Data-count inspection HTTP %s\\n%s\\n' "$data_http_code" "$data_response"
+          printf 'Data-count inspection HTTP %s\n%s\n' "$data_http_code" "$data_response"
           if [ "$data_http_code" != "200" ]; then
             echo "Neon row-count inspection failed." >&2
             exit 1
@@ -238,6 +238,6 @@ jobs:
             const count = (name) => result.counts.find((item) => item.table === name)?.rowCount ?? 0;
             process.stdout.write("Counted " + result.tableCount + " tables and " + result.totalRows +
               " total rows. users=" + count("users") + ", question_bank_items=" + count("question_bank_items") +
-              ", mock_tests=" + count("mock_tests") + "\\n");
+              ", mock_tests=" + count("mock_tests") + "\n");
           '
 
