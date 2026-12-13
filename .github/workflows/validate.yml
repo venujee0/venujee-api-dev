@@ -25,6 +25,8 @@ jobs:
         run: npm ci --include=optional --no-audit --no-fund
 
       - name: Run Worker tests
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npm test
 
       - name: Deploy Cloudflare Worker Preview
