@@ -66,7 +66,7 @@ Authentication returns a random bearer token once. Only its SHA-256 hash is stor
 
 The Worker now includes password registration/login/logout, password change, session listing/revocation, profile updates, activity tracking, feedback/help/report submissions, own history, notifications, mock-test authoring/publishing, server-side mock-test scoring, PYQ attempt capture, admin user inspection/status/role management, admin moderation queues, and aggregate admin metrics.
 
-The preview CI verifies the live Neon connection, applies the migration idempotently, checks the v1 API health response, confirms unauthenticated account requests receive HTTP 401, and inspects PostgreSQL tables and foreign keys.
+The preview CI verifies the live Neon connection, applies migrations idempotently, checks the v1 API health response, confirms unauthenticated account requests receive HTTP 401, inspects PostgreSQL tables and foreign keys, and counts rows without reading application records.
 
 ## Important remaining work before production cutover
 - Add email verification and password reset delivery (requires a configured email provider). The current email/password login is active but does not yet enforce verified-email status.
