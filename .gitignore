@@ -10,3 +10,9 @@ dist/
 .DS_Store
 
 .preview-secrets.json
+
+# Local PostgreSQL backups and credentials
+backups/
+*.dump
+*.dump.sha256
+.pgpass
