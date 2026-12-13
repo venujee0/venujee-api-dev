@@ -47,12 +47,35 @@ function validEmail(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 async function readBody(request: Request, maxBytes = 16_384): Promise<Record<string, unknown> | null> {
+  const declaredLength = Number(request.headers.get("Content-Length") ?? 0);
+  if (declaredLength > maxBytes || !request.body) return null;
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    const raw = await request.text();
-    if (raw.length > maxBytes) return null;
-    const value: unknown = JSON.parse(raw);
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
 }
 async function applyRateLimit(client: Client, request: Request, scope: string, limit: number): Promise<boolean> {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
@@ -193,6 +216,7 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
 
       const user = await currentUser(client, request);
       if (!user) return json({ error: "UNAUTHENTICATED" }, 401);
+      if (!(await applyRateLimit(client, request, "api:" + user.id, 300))) return json({ error: "RATE_LIMITED" }, 429);
 
 
 
@@ -717,6 +741,13 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         const body = await readBody(request);
         const role = body?.role;
         if (!["student", "admin"].includes(String(role))) return json({ error: "INVALID_ROLE" }, 400);
+        if (role === "student") {
+          const adminCount = await client.query("SELECT count(*)::int AS count FROM users WHERE role = 'admin' AND status = 'active'");
+          const target = await client.query("SELECT role FROM users WHERE id = $1", [adminUserRole[1]]);
+          if (target.rows[0]?.role === "admin" && Number(adminCount.rows[0]?.count ?? 0) <= 1) {
+            return json({ error: "CANNOT_DEMOTE_LAST_ADMIN" }, 409);
+          }
+        }
         const result = await client.query(
           "UPDATE users SET role = $1, updated_at = now() WHERE id = $2 RETURNING id, email, role",
           [role, adminUserRole[1]],
