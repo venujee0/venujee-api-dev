@@ -5,11 +5,43 @@ type WorkerEnv = typeof env & {
   DB_CHECK_TOKEN?: string;
 };
 
+function jsonError(code: string, status: number): Response {
+  return Response.json({ status: "error", code }, { status });
+}
+
+async function withDatabase<T>(work: (client: Client) => Promise<T>): Promise<T> {
+  const client = new Client({
+    connectionString: env.HYPERDRIVE.connectionString,
+    connectionTimeoutMillis: 10000,
+  });
+
+  try {
+    await client.connect();
+    return await work(client);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+function authorizeDatabaseInspection(request: Request): Response | null {
+  const expectedToken = (env as WorkerEnv).DB_CHECK_TOKEN;
+
+  if (!expectedToken) {
+    return jsonError("DB_CHECK_TOKEN_NOT_CONFIGURED", 503);
+  }
+
+  if (request.headers.get("Authorization") !== `Bearer ${expectedToken}`) {
+    return jsonError("UNAUTHORIZED", 401);
+  }
+
+  return null;
+}
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname !== "/_dev/db-check") {
+    if (url.pathname !== "/_dev/db-check" && url.pathname !== "/_dev/schema-check") {
       return new Response("Not found", { status: 404 });
     }
 
@@ -17,48 +49,118 @@ export default {
       return new Response("Method not allowed", { status: 405 });
     }
 
-    const expectedToken = (env as WorkerEnv).DB_CHECK_TOKEN;
-
-    if (!expectedToken) {
-      return Response.json(
-        { status: "error", code: "DB_CHECK_TOKEN_NOT_CONFIGURED" },
-        { status: 503 },
-      );
-    }
-
-    if (request.headers.get("Authorization") !== `Bearer ${expectedToken}`) {
-      return new Response("Unauthorized", { status: 401 });
-    }
-
-    const client = new Client({
-      connectionString: env.HYPERDRIVE.connectionString,
-      connectionTimeoutMillis: 10000,
-    });
+    const authError = authorizeDatabaseInspection(request);
+    if (authError) return authError;
 
     try {
-      await client.connect();
-      const result = await client.query("SELECT 1 AS ok");
+      if (url.pathname === "/_dev/db-check") {
+        const ok = await withDatabase(async (client) => {
+          const result = await client.query("SELECT 1 AS ok");
+          return result.rows[0]?.ok === 1;
+        });
 
-      if (result.rows[0]?.ok !== 1) {
-        throw new Error("Unexpected database test result");
+        if (!ok) throw new Error("Unexpected database test result");
+
+        return Response.json({ status: "ok", database: "connected" });
       }
+
+      // Read metadata only. No application rows or user data are selected.
+      const schema = await withDatabase(async (client) => {
+        const tables = await client.query(`
+          SELECT
+            c.table_name,
+            c.column_name,
+            c.ordinal_position,
+            c.data_type,
+            c.udt_name,
+            c.is_nullable,
+            EXISTS (
+              SELECT 1
+              FROM information_schema.table_constraints tc
+              JOIN information_schema.key_column_usage kcu
+                ON tc.constraint_catalog = kcu.constraint_catalog
+               AND tc.constraint_schema = kcu.constraint_schema
+               AND tc.constraint_name = kcu.constraint_name
+               AND tc.table_schema = kcu.table_schema
+               AND tc.table_name = kcu.table_name
+              WHERE tc.constraint_type = 'PRIMARY KEY'
+                AND tc.table_schema = c.table_schema
+                AND tc.table_name = c.table_name
+                AND kcu.column_name = c.column_name
+            ) AS is_primary_key
+          FROM information_schema.columns c
+          JOIN information_schema.tables t
+            ON t.table_schema = c.table_schema
+           AND t.table_name = c.table_name
+          WHERE c.table_schema = 'public'
+            AND t.table_type = 'BASE TABLE'
+          ORDER BY c.table_name, c.ordinal_position
+        `);
+
+        const foreignKeys = await client.query(`
+          SELECT
+            tc.table_name,
+            kcu.column_name,
+            ccu.table_name AS referenced_table,
+            ccu.column_name AS referenced_column,
+            tc.constraint_name
+          FROM information_schema.table_constraints tc
+          JOIN information_schema.key_column_usage kcu
+            ON tc.constraint_catalog = kcu.constraint_catalog
+           AND tc.constraint_schema = kcu.constraint_schema
+           AND tc.constraint_name = kcu.constraint_name
+           AND tc.table_schema = kcu.table_schema
+           AND tc.table_name = kcu.table_name
+          JOIN information_schema.constraint_column_usage ccu
+            ON ccu.constraint_catalog = tc.constraint_catalog
+           AND ccu.constraint_schema = tc.constraint_schema
+           AND ccu.constraint_name = tc.constraint_name
+          WHERE tc.constraint_type = 'FOREIGN KEY'
+            AND tc.table_schema = 'public'
+          ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+        `);
+
+        const grouped = new Map<string, Array<Record<string, unknown>>>();
+        for (const row of tables.rows) {
+          const name = String(row.table_name);
+          const columns = grouped.get(name) ?? [];
+          columns.push({
+            name: row.column_name,
+            position: row.ordinal_position,
+            dataType: row.data_type,
+            databaseType: row.udt_name,
+            nullable: row.is_nullable === "YES",
+            primaryKey: row.is_primary_key,
+          });
+          grouped.set(name, columns);
+        }
+
+        return {
+          tableCount: grouped.size,
+          tables: Array.from(grouped, ([name, columns]) => ({ name, columns })),
+          foreignKeys: foreignKeys.rows.map((row) => ({
+            table: row.table_name,
+            column: row.column_name,
+            referencesTable: row.referenced_table,
+            referencesColumn: row.referenced_column,
+            constraint: row.constraint_name,
+          })),
+        };
+      });
 
       return Response.json({
         status: "ok",
         database: "connected",
+        inspection: "read-only-schema-metadata",
+        ...schema,
       });
     } catch (error) {
       console.error(
-        "Database test failed:",
+        "Database inspection failed:",
         error instanceof Error ? error.message : "Unknown error",
       );
 
-      return Response.json(
-        { status: "error", message: "Database connection test failed" },
-        { status: 503 },
-      );
-    } finally {
-      await client.end().catch(() => {});
+      return jsonError("DATABASE_INSPECTION_FAILED", 503);
     }
   },
 } satisfies ExportedHandler;
