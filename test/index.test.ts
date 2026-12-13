@@ -21,11 +21,14 @@ it("allows only GET requests to the database-check endpoint", async () => {
 	expect(await response.text()).toBe("Method not allowed");
 });
 
-it("rejects database-check requests without a valid bearer token", async () => {
+it("reports when the database-check token binding is not configured", async () => {
 	const response = await exports.default.fetch(
 		new Request("https://example.com/_dev/db-check"),
 	);
 
-	expect(response.status).toBe(401);
-	expect(await response.text()).toBe("Unauthorized");
+	expect(response.status).toBe(503);
+	expect(await response.json()).toEqual({
+		status: "error",
+		code: "DB_CHECK_TOKEN_NOT_CONFIGURED",
+	});
 });
