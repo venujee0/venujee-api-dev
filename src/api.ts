@@ -47,10 +47,10 @@ function validEmail(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-  const length = Number(request.headers.get("Content-Length") ?? 0);
-  if (length > 16_384) return null;
   try {
-    const value: unknown = await request.json();
+    const raw = await request.text();
+    if (raw.length > 16_384) return null;
+    const value: unknown = JSON.parse(raw);
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch { return null; }
 }
