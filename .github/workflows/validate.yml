@@ -86,6 +86,8 @@ jobs:
 
           echo "Preview deployment created. Checking protected database endpoint..."
 
+          token_fingerprint="$(printf '%s' "$DB_CHECK_TOKEN" | sha256sum | cut -d' ' -f1)"
+
           http_code="$(curl \
             --silent \
             --show-error \
@@ -93,6 +95,7 @@ jobs:
             -o .db-check-response.json \
             -w "%{http_code}" \
             -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
+            -H "X-DB-Check-Fingerprint: ${token_fingerprint}" \
             "${preview_url}/_dev/db-check")"
 
           response="$(cat .db-check-response.json)"
