@@ -799,7 +799,10 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
           "(SELECT count(*)::int FROM help_requests WHERE status IN ('open', 'in_progress')) AS open_help_requests, " +
           "(SELECT count(*)::int FROM reports WHERE status IN ('open', 'reviewing')) AS open_reports, " +
           "(SELECT count(*)::int FROM test_attempts) AS test_attempts, " +
-          "(SELECT count(*)::int FROM pyq_attempts) AS pyq_attempts",
+          "(SELECT count(*)::int FROM pyq_attempts) AS pyq_attempts, " +
+          "(SELECT count(*)::int FROM mock_tests WHERE status = 'published') AS published_tests, " +
+          "(SELECT count(*)::int FROM question_bank_items) AS question_bank_items, " +
+          "(SELECT count(*)::int FROM question_bank_import_batches) AS question_bank_import_batches",
         );
         return json({ overview: counts.rows[0] });
       }
