@@ -143,11 +143,11 @@ jobs:
             for await (const chunk of process.stdin) input += chunk;
             const result = JSON.parse(input);
             if (result.status !== "ok" || result.database !== "connected" ||
-                result.migration?.version !== "0001" || result.tableCount < 1 ||
+                result.migration?.version !== "0002" || result.tableCount < 22 ||
                 result.safety !== "additive-idempotent-no-drop-no-truncate") {
               throw new Error("Neon baseline migration did not return the expected verification response.");
             }
-            process.stdout.write(`Applied migration ${result.migration.version}; ${result.tableCount} public tables now exist.\\n`);
+            process.stdout.write(`Applied migrations through ${result.migration.version}; ${result.tableCount} public tables now exist.\\n`);
           '
 
           echo "Smoke-testing the VenuJEE v1 API against Neon..."
