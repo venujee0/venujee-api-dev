@@ -47,4 +47,4 @@ The latest successful schema verification at the time of the inventory check rep
 
 ## Data status
 
-The schema is present, but tables are not proof that all historical Firebase users, sessions, test attempts, feedback, or the existing 30,000-question corpus have been imported. Those records must be exported, reconciled, imported in controlled batches, and verified before the old Firebase data can be retired.
+The protected row-count audit found **22 tables and 2 total rows**, both migration ledger records. The live counts were `users=0`, `question_bank_items=0`, and `mock_tests=0`; all application data tables were empty at the time of that check. The schema is present, but tables are not proof that all historical Firebase users, sessions, test attempts, feedback, or the existing 30,000-question corpus have been imported. Those records must be exported, reconciled, imported in controlled batches, and verified before the old Firebase data can be retired.
