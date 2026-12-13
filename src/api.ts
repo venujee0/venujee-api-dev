@@ -498,6 +498,25 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
       }
 
 
+
+      const notificationRead = /^\/api\/v1\/notifications\/([0-9a-f-]{36})\/read$/.exec(path);
+      if (notificationRead && request.method === "PATCH") {
+        const result = await client.query(
+          "UPDATE notifications SET read_at = now() WHERE id = $1 AND (user_id = $2 OR user_id IS NULL) RETURNING id, read_at",
+          [notificationRead[1], user.id],
+        );
+        return result.rows[0] ? json({ notification: result.rows[0] }) : json({ error: "NOTIFICATION_NOT_FOUND" }, 404);
+      }
+
+      if (path === "/api/v1/my/requests" && request.method === "GET") {
+        const [feedbackRows, helpRows, reportRows] = await Promise.all([
+          client.query("SELECT id, category, message, status, admin_response, created_at, updated_at FROM feedback WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50", [user.id]),
+          client.query("SELECT id, subject, message, status, resolution, created_at, updated_at FROM help_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50", [user.id]),
+          client.query("SELECT id, report_type, target_type, target_id, details, status, created_at FROM reports WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50", [user.id]),
+        ]);
+        return json({ feedback: feedbackRows.rows, helpRequests: helpRows.rows, reports: reportRows.rows });
+      }
+
       if (path === "/api/v1/admin/queues" && request.method === "GET") {
         if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
         const [feedbackRows, helpRows, reportRows] = await Promise.all([
