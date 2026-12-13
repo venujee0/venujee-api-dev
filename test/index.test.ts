@@ -51,3 +51,13 @@ it("requires the protected migration token", async () => {
     code: "DB_CHECK_TOKEN_NOT_CONFIGURED",
   });
 });
+
+it("handles VenuJEE API preflight requests with the configured website origin", async () => {
+  const response = await exports.default.fetch(new Request("https://example.com/api/v1/health", {
+    method: "OPTIONS",
+    headers: { Origin: "https://venujee0.github.io", "Access-Control-Request-Method": "POST" },
+  }));
+  expect(response.status).toBe(204);
+  expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://venujee0.github.io");
+  expect(response.headers.get("Access-Control-Allow-Headers")).toBe("Authorization, Content-Type");
+});
