@@ -29,26 +29,34 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npm test
 
-      - name: Deploy Cloudflare Worker Preview
-        id: preview
+      - name: Deploy preview and verify Neon database
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          DB_CHECK_TOKEN: ${{ secrets.DB_CHECK_TOKEN }}
+        shell: bash
         run: |
           set -euo pipefail
 
-          if [ -z "${DB_CHECK_TOKEN:-}" ]; then
-            echo "DB_CHECK_TOKEN GitHub secret is missing." >&2
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN GitHub repository secret is missing." >&2
             exit 1
           fi
 
+          # Generate a fresh, high-entropy token for this preview run.
+          # It is never stored in the repository or required as a GitHub secret.
+          DB_CHECK_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$DB_CHECK_TOKEN"
+
           trap 'rm -f .preview-secrets.json' EXIT
 
-          node --input-type=module -e '
+          DB_CHECK_TOKEN="$DB_CHECK_TOKEN" node --input-type=module -e '
             import { writeFileSync } from "node:fs";
+            const token = process.env.DB_CHECK_TOKEN;
+            if (!token || token.length !== 64) {
+              throw new Error("Could not create a valid temporary database-check token.");
+            }
             writeFileSync(
               ".preview-secrets.json",
-              JSON.stringify({ DB_CHECK_TOKEN: process.env.DB_CHECK_TOKEN }),
+              JSON.stringify({ DB_CHECK_TOKEN: token }),
               { mode: 0o600 }
             );
           '
@@ -74,14 +82,7 @@ jobs:
             '
           )"
 
-          echo "preview_url=$preview_url" >> "$GITHUB_OUTPUT"
-
-      - name: Verify Neon database connection
-        env:
-          DB_CHECK_TOKEN: ${{ secrets.DB_CHECK_TOKEN }}
-          PREVIEW_URL: ${{ steps.preview.outputs.preview_url }}
-        run: |
-          set -euo pipefail
+          echo "Preview deployment created. Checking protected database endpoint..."
 
           response="$(curl \
             --fail-with-body \
@@ -89,7 +90,7 @@ jobs:
             --show-error \
             --max-time 30 \
             -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
-            "${PREVIEW_URL}/_dev/db-check")"
+            "${preview_url}/_dev/db-check")"
 
           printf '%s\n' "$response"
 
