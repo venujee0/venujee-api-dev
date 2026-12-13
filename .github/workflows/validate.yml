@@ -7,8 +7,10 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  preview:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -17,17 +19,85 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 26
+          cache: npm
 
-      - name: Install dependencies
-        run: npm install --include=optional --no-audit --no-fund
+      - name: Install locked dependencies
+        run: npm ci --include=optional --no-audit --no-fund
 
-      - name: Build Worker
-        run: npm run build
+      - name: Run Worker tests
+        run: npm test
 
-      - name: Upload Preview build
-        uses: actions/upload-artifact@v4
-        with:
-          name: worker-preview-build
-          path: .cloudflare/output/
-          if-no-files-found: error
-          retention-days: 1
+      - name: Deploy Cloudflare Worker Preview
+        id: preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DB_CHECK_TOKEN: ${{ secrets.DB_CHECK_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DB_CHECK_TOKEN:-}" ]; then
+            echo "DB_CHECK_TOKEN GitHub secret is missing." >&2
+            exit 1
+          fi
+
+          trap 'rm -f .preview-secrets.json' EXIT
+
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            writeFileSync(
+              ".preview-secrets.json",
+              JSON.stringify({ DB_CHECK_TOKEN: process.env.DB_CHECK_TOKEN }),
+              { mode: 0o600 }
+            );
+          '
+
+          output="$(npx cf previews deploy \
+            --preview-name test44-neon-check \
+            --secrets-file .preview-secrets.json)"
+
+          printf '%s\\n' "$output"
+
+          preview_url="$(
+            printf '%s' "$output" | node --input-type=module -e '
+              let input = "";
+              for await (const chunk of process.stdin) input += chunk;
+              const data = JSON.parse(input);
+              const urls = data.preview_urls ?? data.result?.preview_urls ?? [];
+              const first = urls[0];
+              const url = typeof first === "string" ? first : first?.url;
+              if (!url || !url.startsWith("https://")) {
+                throw new Error("Preview URL was not found in cf previews deploy JSON output.");
+              }
+              process.stdout.write(url);
+            '
+          )"
+
+          echo "preview_url=$preview_url" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Neon database connection
+        env:
+          DB_CHECK_TOKEN: ${{ secrets.DB_CHECK_TOKEN }}
+          PREVIEW_URL: ${{ steps.preview.outputs.preview_url }}
+        run: |
+          set -euo pipefail
+
+          response="$(curl \
+            --fail-with-body \
+            --silent \
+            --show-error \
+            --max-time 30 \
+            -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
+            "${PREVIEW_URL}/_dev/db-check")"
+
+          printf '%s\\n' "$response"
+
+          printf '%s' "$response" | node --input-type=module -e '
+            let input = "";
+            for await (const chunk of process.stdin) input += chunk;
+            const result = JSON.parse(input);
+            if (result.status !== "ok" || result.database !== "connected") {
+              throw new Error("Neon database connectivity check did not return the expected success response.");
+            }
+          '
+
+          echo "Neon database connectivity test passed."
