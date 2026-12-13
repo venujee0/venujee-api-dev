@@ -390,7 +390,7 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         let skipped = 0;
         let failed = 0;
         for (const raw of body.records) {
-          const q = raw as Record<string, unknown>;
+          const q = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
           const externalId = typeof q.externalId === "string" ? q.externalId.trim().slice(0, 180) : "";
           const questionType = typeof q.questionType === "string" ? q.questionType : "";
           if (!externalId || typeof q.subject !== "string" || !q.question || q.answerKey === undefined ||
