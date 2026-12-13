@@ -51,7 +51,7 @@ jobs:
           DB_CHECK_TOKEN="$(openssl rand -hex 32)"
           echo "::add-mask::$DB_CHECK_TOKEN"
 
-          trap 'rm -f .preview-secrets.json .db-check-response.json .schema-check-response.json .migration-response.json .api-health-response.json .api-auth-response.json' EXIT
+          trap 'rm -f .preview-secrets.json .db-check-response.json .schema-check-response.json .migration-response.json .api-health-response.json .api-auth-response.json .data-check-response.json' EXIT
 
           DB_CHECK_TOKEN="$DB_CHECK_TOKEN" node --input-type=module -e '
             import { writeFileSync } from "node:fs";
@@ -214,3 +214,30 @@ jobs:
               `Verified ${result.tableCount} public tables and ${result.foreignKeys.length} foreign-key constraints.\n`
             );
           '
+
+          echo "Checking table row counts without reading application records..."
+          data_http_code="$(curl \
+            --silent --show-error --max-time 60 \
+            -o .data-check-response.json -w "%{http_code}" \
+            -H "Authorization: Bearer \${DB_CHECK_TOKEN}" \
+            "\${preview_url}/_dev/data-check")"
+          data_response="$(cat .data-check-response.json)"
+          printf 'Data-count inspection HTTP %s\\n%s\\n' "$data_http_code" "$data_response"
+          if [ "$data_http_code" != "200" ]; then
+            echo "Neon row-count inspection failed." >&2
+            exit 1
+          fi
+          printf '%s' "$data_response" | node --input-type=module -e '
+            let input = "";
+            for await (const chunk of process.stdin) input += chunk;
+            const result = JSON.parse(input);
+            if (result.status !== "ok" || result.inspection !== "read-only-row-counts" ||
+                result.tableCount < 22 || !Array.isArray(result.counts)) {
+              throw new Error("Neon row-count inspection returned an unexpected response.");
+            }
+            const count = (name) => result.counts.find((item) => item.table === name)?.rowCount ?? 0;
+            process.stdout.write("Counted " + result.tableCount + " tables and " + result.totalRows +
+              " total rows. users=" + count("users") + ", question_bank_items=" + count("question_bank_items") +
+              ", mock_tests=" + count("mock_tests") + "\\n");
+          '
+
