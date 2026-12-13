@@ -28,6 +28,25 @@ Base path: `/api/v1`
 | POST | `/feedback` | Submit feedback |
 | POST | `/help-requests` | Create a help request |
 | POST | `/reports` | Create a report |
+| GET | `/profile` | Read own profile |
+| PATCH | `/profile` | Update own name/class |
+| GET | `/my/attempts` | Read own mock-test and PYQ history |
+| GET | `/tests` | List published tests (authenticated) |
+| GET | `/tests/:id` | Read test questions without answer keys |
+| POST | `/tests/:id/start` | Start a mock-test attempt |
+| POST | `/tests/:id/submit` | Submit and server-score an attempt |
+| POST | `/pyq/attempts` | Record a PYQ attempt |
+| POST | `/admin/tests` | Admin creates a draft test |
+| POST | `/admin/tests/:id/questions` | Admin imports up to 500 questions |
+| POST | `/admin/tests/publish` | Admin publishes a non-empty test |
+| GET | `/admin/users` | Admin user list |
+| GET | `/admin/users/:id` | Admin user inspector |
+| PATCH | `/admin/users/:id/status` | Suspend/reactivate a student |
+| GET | `/admin/queues` | Admin feedback/help/report queues |
+| PATCH | `/admin/feedback/:id` | Admin moderates feedback |
+| PATCH | `/admin/help-requests/:id` | Admin updates help request |
+| PATCH | `/admin/reports/:id` | Admin reviews a report |
+| POST | `/admin/notifications` | Admin sends a notification |
 | GET | `/notifications` | Read public and own notifications |
 | GET | `/admin/overview` | Admin-only aggregate dashboard counts |
 
