@@ -61,3 +61,18 @@ it("handles VenuJEE API preflight requests with the configured website origin", 
   expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://venujee0.github.io");
   expect(response.headers.get("Access-Control-Allow-Headers")).toBe("Authorization, Content-Type");
 });
+
+it("allows only GET requests to the data-count endpoint", async () => {
+  const response = await exports.default.fetch(new Request("https://example.com/_dev/data-check", { method: "POST" }));
+  expect(response.status).toBe(405);
+  expect(await response.text()).toBe("Method not allowed");
+});
+
+it("requires the protected token for the data-count endpoint", async () => {
+  const response = await exports.default.fetch(new Request("https://example.com/_dev/data-check"));
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({
+    status: "error",
+    code: "DB_CHECK_TOKEN_NOT_CONFIGURED",
+  });
+});
