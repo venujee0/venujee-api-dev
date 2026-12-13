@@ -59,7 +59,7 @@ export default {
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
 
-    if (!["/_dev/db-check", "/_dev/schema-check", "/_dev/migrate"].includes(url.pathname)) {
+    if (!["/_dev/db-check", "/_dev/schema-check", "/_dev/data-check", "/_dev/migrate"].includes(url.pathname)) {
       return new Response("Not found", { status: 404 });
     }
 
@@ -110,6 +110,35 @@ export default {
         if (!ok) throw new Error("Unexpected database test result");
 
         return Response.json({ status: "ok", database: "connected" });
+      }
+
+      if (url.pathname === "/_dev/data-check") {
+        const counts = await withDatabase(async (client) => {
+          const tables = await client.query(
+            "SELECT table_schema, table_name FROM information_schema.tables " +
+            "WHERE table_schema NOT IN ('information_schema', 'pg_catalog') " +
+            "AND table_schema NOT LIKE 'pg_toast%' AND table_type = 'BASE TABLE' " +
+            "ORDER BY table_schema, table_name",
+          );
+          const rows = [];
+          for (const table of tables.rows) {
+            const schemaName = String(table.table_schema).replace(/"/g, '""');
+            const tableName = String(table.table_name).replace(/"/g, '""');
+            const count = await client.query(
+              'SELECT count(*)::bigint AS row_count FROM "' + schemaName + '"."' + tableName + '"',
+            );
+            rows.push({ schema: table.table_schema, table: table.table_name, rowCount: Number(count.rows[0]?.row_count ?? 0) });
+          }
+          return rows;
+        });
+        return Response.json({
+          status: "ok",
+          database: "connected",
+          inspection: "read-only-row-counts",
+          tableCount: counts.length,
+          totalRows: counts.reduce((sum, item) => sum + item.rowCount, 0),
+          counts,
+        });
       }
 
       // Read metadata only. No application rows or user data are selected.
