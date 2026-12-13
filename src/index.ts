@@ -51,7 +51,7 @@ export default {
       const headers = new Headers(response.headers);
       if (origin === "https://venujee0.github.io" || origin === "http://localhost:5173") {
         headers.set("Access-Control-Allow-Origin", origin);
-        headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+        headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
         headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
         headers.set("Access-Control-Max-Age", "600");
         headers.append("Vary", "Origin");
