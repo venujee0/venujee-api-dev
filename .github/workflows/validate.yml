@@ -2,6 +2,9 @@ name: VenuJEE Worker Preview Build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
