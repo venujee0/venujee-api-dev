@@ -1,3 +1,4 @@
+import questionBankSchemaSql from "./migrations/0002_question_bank.sql?raw";
 import { handleApiRequest } from "./api.ts";
 import initialSchemaSql from "./migrations/0001_initial.sql?raw";
 import { Client } from "pg";
@@ -74,6 +75,7 @@ export default {
       if (url.pathname === "/_dev/migrate") {
         const migration = await withDatabase(async (client) => {
           await client.query(initialSchemaSql);
+          await client.query(questionBankSchemaSql);
           const result = await client.query(`
             SELECT count(*)::int AS table_count
             FROM information_schema.tables
@@ -81,7 +83,7 @@ export default {
           `);
           const version = await client.query(
             "SELECT version, name, applied_at FROM schema_migrations WHERE version = $1",
-            ["0001"],
+            ["0002"],
           );
           return {
             tableCount: result.rows[0]?.table_count ?? 0,
@@ -89,7 +91,7 @@ export default {
           };
         });
 
-        if (!migration.migration) throw new Error("Initial schema migration was not recorded");
+        if (!migration.migration) throw new Error("Question bank migration was not recorded");
         return Response.json({
           status: "ok",
           database: "connected",
