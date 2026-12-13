@@ -23,6 +23,9 @@ Base path: `/api/v1`
 | POST | `/auth/register` | Email/password registration |
 | POST | `/auth/login` | Email/password login |
 | POST | `/auth/logout` | Revoke current bearer session |
+| POST | `/auth/change-password` | Change password and revoke other sessions |
+| GET | `/auth/sessions` | List own sessions |
+| DELETE | `/auth/sessions/:id` | Revoke one own session |
 | GET | `/auth/me` | Current account |
 | POST | `/activity` | Record an allow-listed activity event |
 | POST | `/feedback` | Submit feedback |
@@ -48,15 +51,23 @@ Base path: `/api/v1`
 | PATCH | `/admin/reports/:id` | Admin reviews a report |
 | POST | `/admin/notifications` | Admin sends a notification |
 | GET | `/notifications` | Read public and own notifications |
+| PATCH | `/notifications/:id/read` | Mark a notification read |
+| GET | `/my/requests` | Read own feedback, help and report history |
 | GET | `/admin/overview` | Admin-only aggregate dashboard counts |
 
 Authentication returns a random bearer token once. Only its SHA-256 hash is stored in PostgreSQL. Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-account random salts. Registration and login have database-backed IP rate limits. API JSON payloads are limited to 16 KiB.
 
+## Current API coverage
+
+The Worker now includes password registration/login/logout, password change, session listing/revocation, profile updates, activity tracking, feedback/help/report submissions, own history, notifications, mock-test authoring/publishing, server-side mock-test scoring, PYQ attempt capture, admin user inspection/status/role management, admin moderation queues, and aggregate admin metrics.
+
+The preview CI verifies the live Neon connection, applies the migration idempotently, checks the v1 API health response, confirms unauthenticated account requests receive HTTP 401, and inspects PostgreSQL tables and foreign keys.
+
 ## Important remaining work before production cutover
-- Add email verification and password reset delivery (requires a configured email provider).
-- Add Google Identity Services token verification and connect the existing Google sign-in button.
+- Add email verification and password reset delivery (requires a configured email provider). The current email/password login is active but does not yet enforce verified-email status.
+- Add Google Identity Services token verification and connect the existing Google sign-in button. The Google OAuth client ID is not present in the current frontend repository.
 - Provision the first admin through a controlled, one-time operator process. Public registration never creates an admin.
-- Finish test-bank CRUD, test start/submit/scoring, PYQ submission, class-test flows, and admin moderation endpoints.
+- Complete class-test-specific lifecycle/scoring, test expiry handling, advanced result analytics, and any extra admin workflows beyond the current v1 routes.
 - Connect the frontend to these APIs and run browser/device acceptance tests.
 - Migrate existing Firebase Auth/Firestore accounts and records only after an explicit export/reconciliation and cutover plan. Do not delete the legacy data before verification.
 - Configure production Worker secrets and a production deployment only after preview checks and frontend integration pass.
