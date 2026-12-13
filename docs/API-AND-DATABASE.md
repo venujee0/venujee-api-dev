@@ -34,6 +34,11 @@ Base path: `/api/v1`
 | GET | `/profile` | Read own profile |
 | PATCH | `/profile` | Update own name/class |
 | GET | `/my/attempts` | Read own mock-test and PYQ history |
+| GET | `/question-bank` | Search/filter question bank without answer keys |
+| GET | `/question-bank/:id` | Read one question without its answer key |
+| POST | `/question-bank/:id/answer` | Check an answer and record a PYQ/practice attempt |
+| POST | `/admin/question-bank/import` | Import up to 500 question records per batch |
+| GET | `/admin/question-bank/imports` | Read import batch history |
 | GET | `/tests` | List published tests (authenticated) |
 | GET | `/tests/:id` | Read test questions without answer keys |
 | POST | `/tests/:id/start` | Start a mock-test attempt |
@@ -66,8 +71,9 @@ The preview CI verifies the live Neon connection, applies the migration idempote
 ## Important remaining work before production cutover
 - Add email verification and password reset delivery (requires a configured email provider). The current email/password login is active but does not yet enforce verified-email status.
 - Add Google Identity Services token verification and connect the existing Google sign-in button. The Google OAuth client ID is not present in the current frontend repository.
+- Import and reconcile the existing VenuJEE question banks and legacy Firebase records. The schema and batch importer are ready, but the source export has not yet been supplied.
 - Provision the first admin through a controlled, one-time operator process. Public registration never creates an admin.
-- Complete class-test-specific lifecycle/scoring, test expiry handling, advanced result analytics, and any extra admin workflows beyond the current v1 routes.
+- Complete class-test-specific lifecycle/scoring, test expiry handling, advanced result analytics, email delivery, automated backups, and any extra admin workflows beyond the current v1 routes.
 - Connect the frontend to these APIs and run browser/device acceptance tests.
 - Migrate existing Firebase Auth/Firestore accounts and records only after an explicit export/reconciliation and cutover plan. Do not delete the legacy data before verification.
 - Configure production Worker secrets and a production deployment only after preview checks and frontend integration pass.
