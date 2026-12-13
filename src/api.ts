@@ -127,7 +127,7 @@ function stableValue(value: unknown): unknown {
   }
   return value;
 }
-function answersMatch(expected: unknown, actual: unknown, type: string): boolean {
+export function answersMatch(expected: unknown, actual: unknown, type: string): boolean {
   if (expected === null || expected === undefined || actual === null || actual === undefined) return false;
   if (type === "numerical" || type === "integer") {
     const a = Number(expected);
