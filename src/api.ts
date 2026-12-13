@@ -69,7 +69,7 @@ async function readBody(request: Request, maxBytes = 16_384): Promise<Record<str
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const value: unknown = JSON.parse(new TextDecoder("utf-8").decode(bytes));
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch {
     return null;
@@ -571,7 +571,7 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         const chapterId = typeof body?.chapterId === "string" ? body.chapterId.slice(0, 100) : null;
         const questionId = typeof body?.questionId === "string" ? body.questionId.slice(0, 160) : "";
         const selectedAnswer = body?.selectedAnswer === undefined ? null : JSON.stringify(body.selectedAnswer);
-        const timeTaken = Number.isInteger(body?.timeTakenSeconds) && Number(body.timeTakenSeconds) >= 0
+        const timeTaken = body && Number.isInteger(body.timeTakenSeconds) && Number(body.timeTakenSeconds) >= 0
           ? Number(body.timeTakenSeconds) : null;
         if (!subject || !questionId) return json({ error: "INVALID_PYQ_ATTEMPT" }, 400);
         const result = await client.query(
