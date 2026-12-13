@@ -1,0 +1,49 @@
+# VenuJEE Worker API and PostgreSQL
+
+## Production architecture
+- Frontend: Cloudflare Pages / GitHub repository `venujee0/Venujee`.
+- API: Cloudflare Worker `venujee-api-dev` (development Worker).
+- Database: the confirmed Neon PostgreSQL database through Cloudflare Hyperdrive.
+- Firebase is a legacy integration during the migration period. It is not the target system.
+
+## Database migrations
+Migrations live in `src/migrations`. The initial migration is additive and idempotent:
+- creates the application tables and indexes only when absent;
+- records version `0001` in `schema_migrations`;
+- does not drop, truncate, or rewrite existing application records.
+
+The protected `POST /_dev/migrate` endpoint is enabled only in preview deployments through the preview-only `DB_CHECK_TOKEN` binding. GitHub Actions creates a fresh temporary token for each run, deploys a preview, applies the migration, and checks the resulting schema. Production does not receive this preview token.
+
+## Current v1 API
+Base path: `/api/v1`
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | API and database health |
+| POST | `/auth/register` | Email/password registration |
+| POST | `/auth/login` | Email/password login |
+| POST | `/auth/logout` | Revoke current bearer session |
+| GET | `/auth/me` | Current account |
+| POST | `/activity` | Record an allow-listed activity event |
+| POST | `/feedback` | Submit feedback |
+| POST | `/help-requests` | Create a help request |
+| POST | `/reports` | Create a report |
+| GET | `/notifications` | Read public and own notifications |
+| GET | `/admin/overview` | Admin-only aggregate dashboard counts |
+
+Authentication returns a random bearer token once. Only its SHA-256 hash is stored in PostgreSQL. Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-account random salts. Registration and login have database-backed IP rate limits. API JSON payloads are limited to 16 KiB.
+
+## Important remaining work before production cutover
+- Add email verification and password reset delivery (requires a configured email provider).
+- Add Google Identity Services token verification and connect the existing Google sign-in button.
+- Provision the first admin through a controlled, one-time operator process. Public registration never creates an admin.
+- Finish test-bank CRUD, test start/submit/scoring, PYQ submission, class-test flows, and admin moderation endpoints.
+- Connect the frontend to these APIs and run browser/device acceptance tests.
+- Migrate existing Firebase Auth/Firestore accounts and records only after an explicit export/reconciliation and cutover plan. Do not delete the legacy data before verification.
+- Configure production Worker secrets and a production deployment only after preview checks and frontend integration pass.
+
+## Security notes
+- The current API allows the production Pages origin and localhost development origin only.
+- Guest browsing remains frontend-only; account-required endpoints require a registered bearer session.
+- No passwords, bearer tokens, or secret values are written to logs.
+- Do not put database connection strings or service credentials in frontend files.
