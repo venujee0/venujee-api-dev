@@ -427,6 +427,86 @@ export async function handleApiRequest(request: Request, withDatabase: DbRunner)
         return json({ notifications: result.rows });
       }
 
+
+      if (path === "/api/v1/admin/queues" && request.method === "GET") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const [feedbackRows, helpRows, reportRows] = await Promise.all([
+          client.query("SELECT id, user_id, category, message, status, created_at FROM feedback ORDER BY created_at DESC LIMIT 100"),
+          client.query("SELECT id, user_id, subject, message, status, created_at FROM help_requests ORDER BY created_at DESC LIMIT 100"),
+          client.query("SELECT id, user_id, report_type, target_type, target_id, details, status, created_at FROM reports ORDER BY created_at DESC LIMIT 100"),
+        ]);
+        return json({ feedback: feedbackRows.rows, helpRequests: helpRows.rows, reports: reportRows.rows });
+      }
+
+      if (path === "/api/v1/admin/notifications" && request.method === "POST") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        const title = typeof body?.title === "string" ? body.title.trim().slice(0, 160) : "";
+        const message = typeof body?.body === "string" ? body.body.trim().slice(0, 2000) : "";
+        const targetUser = typeof body?.userId === "string" ? body.userId : null;
+        if (title.length < 2 || message.length < 2) return json({ error: "INVALID_NOTIFICATION" }, 400);
+        const result = await client.query(
+          "INSERT INTO notifications(user_id, title, body, payload) VALUES ($1,$2,$3,$4::jsonb) RETURNING id, title, created_at",
+          [targetUser, title, message, JSON.stringify(body?.payload && typeof body.payload === "object" ? body.payload : {})],
+        );
+        await audit(client, user.id, "notification.create", "notification", result.rows[0].id);
+        return json({ notification: result.rows[0] }, 201);
+      }
+
+      const queueMatch = /^\/api\/v1\/admin\/(feedback|help-requests|reports)\/([0-9a-f-]{36})$/.exec(path);
+      if (queueMatch && request.method === "PATCH") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        const type = queueMatch[1];
+        const id = queueMatch[2];
+        const status = typeof body?.status === "string" ? body.status : "";
+        const rules: Record<string, string[]> = {
+          feedback: ["open", "reviewing", "resolved", "rejected"],
+          "help-requests": ["open", "in_progress", "resolved", "closed"],
+          reports: ["open", "reviewing", "resolved", "dismissed"],
+        };
+        if (!rules[type]?.includes(status)) return json({ error: "INVALID_STATUS" }, 400);
+        const table = type === "help-requests" ? "help_requests" : type;
+        const result = await client.query(
+          "UPDATE " + table + " SET status = $1" +
+          (table === "reports" ? ", reviewed_by = $2, reviewed_at = now()" : ", updated_at = now()") +
+          " WHERE id = $" + (table === "reports" ? "3" : "2") + " RETURNING id, status",
+          table === "reports" ? [status, user.id, id] : [status, id],
+        );
+        if (!result.rows[0]) return json({ error: "ITEM_NOT_FOUND" }, 404);
+        await audit(client, user.id, type + ".status", type, id);
+        return json({ item: result.rows[0] });
+      }
+
+      if (path === "/api/v1/admin/users" && request.method === "GET") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+        const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+        const result = await client.query(
+          "SELECT id, email, display_name, class_level, role, auth_provider, status, last_login_at, created_at FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+          [limit, offset],
+        );
+        return json({ users: result.rows, limit, offset });
+      }
+
+      const adminUserStatus = /^\/api\/v1\/admin\/users\/([0-9a-f-]{36})\/status$/.exec(path);
+      if (adminUserStatus && request.method === "PATCH") {
+        if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
+        const body = await readBody(request);
+        const status = body?.status;
+        if (!["active", "suspended"].includes(String(status))) return json({ error: "INVALID_STATUS" }, 400);
+        const result = await client.query(
+          "UPDATE users SET status = $1, updated_at = now() WHERE id = $2 AND role <> 'admin' RETURNING id, status",
+          [status, adminUserStatus[1]],
+        );
+        if (!result.rows[0]) return json({ error: "STUDENT_NOT_FOUND" }, 404);
+        if (status === "suspended") {
+          await client.query("UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [adminUserStatus[1]]);
+        }
+        await audit(client, user.id, "user.status", "user", adminUserStatus[1]);
+        return json({ user: result.rows[0] });
+      }
+
       if (path === "/api/v1/admin/overview" && request.method === "GET") {
         if (user.role !== "admin") return json({ error: "FORBIDDEN" }, 403);
         const counts = await client.query(
