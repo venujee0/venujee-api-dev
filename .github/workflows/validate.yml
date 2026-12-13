@@ -48,7 +48,7 @@ jobs:
           DB_CHECK_TOKEN="$(openssl rand -hex 32)"
           echo "::add-mask::$DB_CHECK_TOKEN"
 
-          trap 'rm -f .preview-secrets.json .db-check-response.json' EXIT
+          trap 'rm -f .preview-secrets.json .db-check-response.json .schema-check-response.json .migration-response.json' EXIT
 
           DB_CHECK_TOKEN="$DB_CHECK_TOKEN" node --input-type=module -e '
             import { writeFileSync } from "node:fs";
@@ -118,6 +118,37 @@ jobs:
           '
 
           echo "Neon database connectivity test passed."
+
+          echo "Applying additive VenuJEE PostgreSQL baseline migration..."
+          migration_http_code="$(curl \
+            --silent \
+            --show-error \
+            --max-time 60 \
+            -X POST \
+            -o .migration-response.json \
+            -w "%{http_code}" \
+            -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
+            "${preview_url}/_dev/migrate")"
+
+          migration_response="$(cat .migration-response.json)"
+          printf 'Migration HTTP %s\\n%s\\n' "$migration_http_code" "$migration_response"
+
+          if [ "$migration_http_code" != "200" ]; then
+            echo "Neon migration returned HTTP $migration_http_code." >&2
+            exit 1
+          fi
+
+          printf '%s' "$migration_response" | node --input-type=module -e '
+            let input = "";
+            for await (const chunk of process.stdin) input += chunk;
+            const result = JSON.parse(input);
+            if (result.status !== "ok" || result.database !== "connected" ||
+                result.migration?.version !== "0001" || result.tableCount < 1 ||
+                result.safety !== "additive-idempotent-no-drop-no-truncate") {
+              throw new Error("Neon baseline migration did not return the expected verification response.");
+            }
+            process.stdout.write(`Applied migration ${result.migration.version}; ${result.tableCount} public tables now exist.\\n`);
+          '
 
           echo "Inspecting PostgreSQL schema metadata (read-only; no application rows)..."
           schema_http_code="$(curl \
