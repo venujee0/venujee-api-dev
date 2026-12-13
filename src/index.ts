@@ -19,10 +19,14 @@ export default {
 
     const expectedToken = (env as WorkerEnv).DB_CHECK_TOKEN;
 
-    if (
-      !expectedToken ||
-      request.headers.get("Authorization") !== `Bearer ${expectedToken}`
-    ) {
+    if (!expectedToken) {
+      return Response.json(
+        { status: "error", code: "DB_CHECK_TOKEN_NOT_CONFIGURED" },
+        { status: 503 },
+      );
+    }
+
+    if (request.headers.get("Authorization") !== `Bearer ${expectedToken}`) {
       return new Response("Unauthorized", { status: 401 });
     }
 
