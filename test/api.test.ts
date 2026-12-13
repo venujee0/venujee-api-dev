@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { handleApiRequest } from "../src/api.ts";
+import { answersMatch, handleApiRequest } from "../src/api.ts";
 
 const fakeClient = { query: async () => ({ rows: [] }) };
 const fakeDb = (async (work: (client: never) => Promise<unknown>) =>
@@ -32,4 +32,24 @@ it("rejects unauthenticated feedback submissions", async () => {
     fakeDb,
   );
   expect(response?.status).toBe(401);
+});
+
+it("compares single-choice answers exactly", () => {
+  expect(answersMatch("B", "B", "single_choice")).toBe(true);
+  expect(answersMatch("B", "C", "single_choice")).toBe(false);
+});
+
+it("compares multiple-choice answer sets without depending on option order", () => {
+  expect(answersMatch(["A", "C"], ["C", "A"], "multiple_choice")).toBe(true);
+  expect(answersMatch(["A", "C"], ["A", "B"], "multiple_choice")).toBe(false);
+});
+
+it("uses a small relative tolerance for numerical answers", () => {
+  expect(answersMatch(2.5, 2.5000001, "numerical")).toBe(true);
+  expect(answersMatch(2.5, 2.6, "numerical")).toBe(false);
+});
+
+it("requires exact integer answers", () => {
+  expect(answersMatch(7, 7, "integer")).toBe(true);
+  expect(answersMatch(7, 7.01, "integer")).toBe(false);
 });
